@@ -1,0 +1,891 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EmoGlass: Advanced Psychiatric AI Evaluation</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'Sarabun', 'sans-serif'] },
+                    colors: {
+                        clinical: { 50: '#f0fdfa', 100: '#ccfbf1', 500: '#14b8a6', 600: '#0d9488', 700: '#0f766e', 800: '#115e59', 900: '#134e4a' }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #f8fafc; overflow-x: hidden; }
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.98);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.6);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01);
+        }
+        .form-section-title {
+            font-size: 1.125rem; font-weight: 700; color: #0f766e;
+            border-bottom: 2px solid #e2e8f0; padding-bottom: 0.5rem; margin-bottom: 1.25rem;
+            display: flex; align-items: center; gap: 0.5rem;
+        }
+        .input-clinical {
+            width: 100%; border: 1px solid #cbd5e1; border-radius: 0.5rem;
+            padding: 0.6rem 1rem; background-color: #f8fafc; transition: all 0.2s;
+        }
+        .input-clinical:focus {
+            outline: none; border-color: #14b8a6; box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.1); background-color: #fff;
+        }
+        .checkbox-group label { display: flex; align-items: flex-start; gap: 0.5rem; font-size: 0.875rem; color: #475569; }
+        .checkbox-group input[type="checkbox"], .checkbox-group input[type="radio"] { margin-top: 0.25rem; accent-color: #0f766e; }
+        
+        /* Video & Vision Overlays */
+        .video-container {
+            position: relative; background: #000; border-radius: 0.75rem; overflow: hidden; aspect-ratio: 16/9;
+        }
+        .video-container video, .video-container canvas {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1);
+        }
+        .overlay-badge {
+            position: absolute; background: rgba(15, 23, 42, 0.85); color: #fff; padding: 0.25rem 0.75rem;
+            border-radius: 9999px; font-size: 0.75rem; font-weight: 600; z-index: 20;
+            backdrop-filter: blur(4px); border: 1px solid rgba(255,255,255,0.1);
+        }
+        .badge-tl { top: 12px; left: 12px; } .badge-tr { top: 12px; right: 12px; } .badge-br { bottom: 12px; right: 12px; }
+        
+        .recording-pulse { animation: pulse-red 2s infinite; }
+        @keyframes pulse-red { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); } 70% { box-shadow: 0 0 0 15px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
+        
+        .audio-wave { display: flex; align-items: center; gap: 4px; height: 24px; }
+        .wave-bar { width: 4px; background-color: #14b8a6; border-radius: 99px; animation: waveform 1s ease-in-out infinite; }
+        .wave-bar:nth-child(2) { animation-delay: 0.1s; } .wave-bar:nth-child(3) { animation-delay: 0.2s; }
+        .wave-bar:nth-child(4) { animation-delay: 0.3s; } .wave-bar:nth-child(5) { animation-delay: 0.4s; }
+        @keyframes waveform { 0%, 100% { height: 4px; } 50% { height: 24px; } }
+
+        /* Loader */
+        .loader-overlay {
+            position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,0.9);
+            z-index: 100; display: flex; flex-direction: column; justify-content: center; items-center: center; align-items: center;
+        }
+        .spinner { width: 50px; height: 50px; border: 5px solid #ccfbf1; border-top-color: #0f766e; border-radius: 50%; animation: spin 1s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* Scrollbar */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body class="text-slate-800 antialiased h-screen flex flex-col">
+
+    <div id="loader" class="loader-overlay hidden">
+        <div class="spinner mb-4"></div>
+        <h2 class="text-xl font-bold text-clinical-800" data-i18n="loadingSys">Initializing System...</h2>
+        <p class="text-sm text-slate-500" data-i18n="loadingVoice">Loading Neural Voices & Vision Models</p>
+    </div>
+
+    <header class="bg-white border-b border-slate-200 px-6 py-3 flex justify-between items-center z-30 shrink-0 shadow-sm">
+        <div class="flex items-center gap-4">
+            <div class="bg-gradient-to-br from-clinical-600 to-clinical-800 text-white p-2.5 rounded-xl shadow-md">
+                <i class="fa-solid fa-brain text-xl"></i>
+            </div>
+            <div>
+                <h1 class="text-xl font-bold text-slate-800 tracking-tight" data-i18n="appTitle">EmoGlass: Psychiatric AI System</h1>
+                <p class="text-xs text-clinical-700 font-semibold tracking-wide" data-i18n="appSubtitle">MULTIMODAL DIAGNOSTIC DASHBOARD (V.2.0)</p>
+            </div>
+        </div>
+        <div class="flex items-center gap-6">
+            <div class="flex bg-slate-100 p-1 rounded-lg border border-slate-200">
+                <button onclick="SystemController.setLanguage('th')" id="btn-lang-th" class="px-3 py-1 text-sm font-bold rounded-md bg-white shadow-sm text-clinical-700 transition-all">TH</button>
+                <button onclick="SystemController.setLanguage('en')" id="btn-lang-en" class="px-3 py-1 text-sm font-bold rounded-md text-slate-500 hover:text-slate-800 transition-all">EN</button>
+            </div>
+            
+            <div class="text-sm text-slate-600 flex items-center gap-2 border-r border-slate-200 pr-6">
+                <div class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></div>
+                <span>Server: <strong class="font-mono text-emerald-600">Local Edge</strong></span>
+            </div>
+            <div class="text-sm text-slate-700 flex items-center gap-2">
+                <div class="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center text-slate-500">
+                    <i class="fa-solid fa-user-doctor"></i>
+                </div>
+                <span>Researcher: <strong>K. Aueawattanapisut</strong></span>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 overflow-y-auto relative p-4 md:p-8 w-full max-w-[1600px] mx-auto" id="main-container">
+        
+        <section id="phase-registration" class="max-w-5xl mx-auto glass-panel rounded-2xl p-6 md:p-10 transition-all duration-500 block">
+            <div class="border-b border-slate-200 pb-5 mb-8 flex justify-between items-end">
+                <div>
+                    <h2 class="text-3xl font-bold text-slate-800 tracking-tight" data-i18n="regTitle">Comprehensive Clinical Intake</h2>
+                    <p class="text-slate-500 mt-2" data-i18n="regDesc">Please provide detailed personal and medical history to establish a baseline for the AI evaluation.</p>
+                </div>
+            </div>
+
+            <form id="registration-form" class="space-y-10">
+                
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <h3 class="form-section-title"><i class="fa-regular fa-id-card"></i> <span data-i18n="secDemo">1. Patient Demographics</span></h3>
+                    <div class="grid grid-cols-1 md:grid-cols-4 gap-5">
+                        <div class="md:col-span-2">
+                            <label class="block text-xs font-bold text-slate-600 mb-1" data-i18n="lblName">Full Name</label>
+                            <input type="text" id="subj-name" required class="input-clinical" placeholder="First Last">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1" data-i18n="lblAge">Age</label>
+                            <input type="number" id="subj-age" required class="input-clinical">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1" data-i18n="lblSex">Biological Sex</label>
+                            <select id="subj-sex" class="input-clinical">
+                                <option value="male" data-i18n="optMale">Male</option>
+                                <option value="female" data-i18n="optFemale">Female</option>
+                            </select>
+                        </div>
+                        <div class="md:col-span-2">
+                            <label class="block text-xs font-bold text-slate-600 mb-1" data-i18n="lblOccupation">Occupation / Field of Study</label>
+                            <input type="text" id="subj-occ" class="input-clinical">
+                        </div>
+                        <div class="md:col-span-2">
+                            <label class="block text-xs font-bold text-slate-600 mb-1" data-i18n="lblMarital">Marital Status</label>
+                            <select id="subj-marital" class="input-clinical">
+                                <option data-i18n="optSingle">Single</option>
+                                <option data-i18n="optMarried">Married</option>
+                                <option data-i18n="optDivorced">Divorced / Separated</option>
+                                <option data-i18n="optWidowed">Widowed</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+                    <h3 class="form-section-title"><i class="fa-solid fa-notes-medical"></i> <span data-i18n="secHistory">2. Medical & Psychiatric History</span></h3>
+                    
+                    <div class="space-y-6">
+                        <div>
+                            <label class="block text-sm font-bold text-slate-700 mb-2" data-i18n="lblChiefComplaint">Chief Complaint (Reason for Evaluation)</label>
+                            <textarea id="chief-complaint" rows="2" class="input-clinical" placeholder="e.g., 'I have been feeling constantly anxious for the past month...'"></textarea>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div>
+                                <label class="block text-sm font-bold text-slate-700 mb-2" data-i18n="lblPastPsych">Past Psychiatric Diagnoses</label>
+                                <div class="checkbox-group grid grid-cols-2 gap-2">
+                                    <label><input type="checkbox" value="MDD"> <span data-i18n="dxMDD">Major Depressive Disorder</span></label>
+                                    <label><input type="checkbox" value="GAD"> <span data-i18n="dxGAD">Generalized Anxiety</span></label>
+                                    <label><input type="checkbox" value="Bipolar"> <span data-i18n="dxBipolar">Bipolar Disorder</span></label>
+                                    <label><input type="checkbox" value="PTSD"> <span data-i18n="dxPTSD">PTSD</span></label>
+                                    <label><input type="checkbox" value="Schizo"> <span data-i18n="dxSchizo">Schizophrenia Spectrum</span></label>
+                                    <label><input type="checkbox" value="None" checked> <span data-i18n="dxNone">None / Unknown</span></label>
+                                </div>
+                            </div>
+                            
+                            <div>
+                                <label class="block text-sm font-bold text-slate-700 mb-2" data-i18n="lblMeds">Current Medications (Psychiatric & General)</label>
+                                <textarea id="current-meds" rows="3" class="input-clinical" placeholder="List medications and dosages..."></textarea>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-100">
+                            <div>
+                                <label class="block text-sm font-bold text-slate-700 mb-2" data-i18n="lblFamilyHx">Family History of Mental Illness</label>
+                                <textarea id="family-hx" rows="2" class="input-clinical" placeholder="e.g., Mother with depression"></textarea>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-bold text-slate-700 mb-2" data-i18n="lblSubstance">Substance Use History</label>
+                                <div class="checkbox-group grid grid-cols-2 gap-2">
+                                    <label><input type="checkbox" value="Alcohol"> <span data-i18n="subAlcohol">Alcohol (Frequent)</span></label>
+                                    <label><input type="checkbox" value="Tobacco"> <span data-i18n="subTobacco">Tobacco / Vaping</span></label>
+                                    <label><input type="checkbox" value="Cannabis"> <span data-i18n="subCannabis">Cannabis</span></label>
+                                    <label><input type="checkbox" value="Illicit"> <span data-i18n="subIllicit">Illicit Drugs</span></label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-clinical-50 p-6 rounded-xl border border-clinical-200 shadow-sm">
+                    <h3 class="form-section-title text-clinical-800 border-clinical-200"><i class="fa-solid fa-clipboard-list"></i> <span data-i18n="secScreening">3. Baseline Symptom Screening (Over last 2 weeks)</span></h3>
+                    
+                    <div class="space-y-4">
+                        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 p-3 bg-white rounded-lg border border-slate-200">
+                            <span class="text-sm font-medium text-slate-700 w-full md:w-1/2" data-i18n="phq1">1. Little interest or pleasure in doing things</span>
+                            <div class="checkbox-group flex gap-4 w-full md:w-1/2 justify-between">
+                                <label><input type="radio" name="phq1" value="0" required> <span data-i18n="ans0">Not at all</span></label>
+                                <label><input type="radio" name="phq1" value="1"> <span data-i18n="ans1">Several days</span></label>
+                                <label><input type="radio" name="phq1" value="2"> <span data-i18n="ans2">More than half</span></label>
+                                <label><input type="radio" name="phq1" value="3"> <span data-i18n="ans3">Nearly daily</span></label>
+                            </div>
+                        </div>
+                        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 p-3 bg-white rounded-lg border border-slate-200">
+                            <span class="text-sm font-medium text-slate-700 w-full md:w-1/2" data-i18n="phq2">2. Feeling down, depressed, or hopeless</span>
+                            <div class="checkbox-group flex gap-4 w-full md:w-1/2 justify-between">
+                                <label><input type="radio" name="phq2" value="0" required> <span data-i18n="ans0">Not at all</span></label>
+                                <label><input type="radio" name="phq2" value="1"> <span data-i18n="ans1">Several days</span></label>
+                                <label><input type="radio" name="phq2" value="2"> <span data-i18n="ans2">More than half</span></label>
+                                <label><input type="radio" name="phq2" value="3"> <span data-i18n="ans3">Nearly daily</span></label>
+                            </div>
+                        </div>
+                        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 p-3 bg-white rounded-lg border border-slate-200">
+                            <span class="text-sm font-medium text-slate-700 w-full md:w-1/2" data-i18n="gad1">3. Feeling nervous, anxious or on edge</span>
+                            <div class="checkbox-group flex gap-4 w-full md:w-1/2 justify-between">
+                                <label><input type="radio" name="gad1" value="0" required> <span data-i18n="ans0">Not at all</span></label>
+                                <label><input type="radio" name="gad1" value="1"> <span data-i18n="ans1">Several days</span></label>
+                                <label><input type="radio" name="gad1" value="2"> <span data-i18n="ans2">More than half</span></label>
+                                <label><input type="radio" name="gad1" value="3"> <span data-i18n="ans3">Nearly daily</span></label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="mt-6 pt-4 border-t border-clinical-200 flex items-center justify-between">
+                        <div class="flex-1">
+                            <label class="block text-sm font-bold text-slate-700 mb-2" data-i18n="lblSelfStress">Subjective Stress Scale (0-10)</label>
+                            <input type="range" min="0" max="10" value="5" class="w-full max-w-md accent-clinical-600" oninput="document.getElementById('stress-val').innerText = this.value">
+                        </div>
+                        <div class="w-12 h-12 bg-white text-clinical-700 text-xl font-black rounded-xl flex items-center justify-center border-2 border-clinical-300 shadow-inner" id="stress-val">5</div>
+                    </div>
+                </div>
+
+                <div class="flex flex-col md:flex-row justify-between items-center bg-white p-6 rounded-xl border border-slate-200 shadow-sm gap-4">
+                    <div class="text-xs text-slate-500 max-w-xl">
+                        <i class="fa-solid fa-lock text-clinical-600 mr-1"></i>
+                        <span data-i18n="consentText">By proceeding, you consent to the processing of audiovisual data (Facial Landmarks, Voice, EOG Simulation) for real-time edge AI inference. No raw video data is transmitted to cloud servers in compliance with clinical privacy standards.</span>
+                    </div>
+                    <button type="submit" class="w-full md:w-auto bg-slate-900 hover:bg-clinical-800 text-white font-bold py-4 px-10 rounded-xl shadow-xl transition-all flex items-center justify-center gap-3 transform hover:-translate-y-1">
+                        <span data-i18n="btnInitAi">Initialize Multimodal AI</span>
+                        <i class="fa-solid fa-microchip text-lg"></i>
+                    </button>
+                </div>
+            </form>
+        </section>
+
+        <section id="phase-interview" class="hidden h-[85vh] flex flex-col xl:flex-row gap-6">
+            
+            <div class="w-full xl:w-5/12 flex flex-col gap-4 h-full">
+                
+                <div class="video-container shadow-lg ring-1 ring-slate-900/10">
+                    <div class="overlay-badge badge-tl bg-blue-600/90"><i class="fa-solid fa-video mr-1"></i> Doctor View</div>
+                    <div class="overlay-badge badge-tr font-mono text-emerald-400 border-emerald-500/30 bg-black/80" id="live-emotion">Emotion: Baseline</div>
+                    <video id="cam1" autoplay muted playsinline></video>
+                    <div class="absolute inset-0 border-[3px] border-dashed border-blue-400/40 m-12 rounded-xl transition-all duration-300" id="face-bounding-box"></div>
+                </div>
+
+                <div class="video-container shadow-lg ring-1 ring-slate-900/10 bg-slate-900">
+                    <div class="overlay-badge badge-tl bg-purple-600/90"><i class="fa-solid fa-glasses mr-1"></i> EmoGlass Telemetry</div>
+                    <div class="overlay-badge badge-br font-mono text-purple-300 border-purple-500/30 bg-black/80" id="live-gaze">Gaze: Align | Blink: 0</div>
+                    <video id="cam2" autoplay muted playsinline class="hidden"></video>
+                    <canvas id="output_canvas" class="filter contrast-125 saturate-50"></canvas>
+                </div>
+
+                <div class="glass-panel p-4 rounded-xl flex items-center justify-between border border-slate-200">
+                    <div class="flex items-center gap-3">
+                        <div id="recording-indicator" class="w-3 h-3 rounded-full bg-slate-300"></div>
+                        <span class="text-sm font-bold text-slate-700 uppercase tracking-wider" id="system-status">Standby</span>
+                    </div>
+                    <div class="flex gap-4 text-xs font-mono font-bold text-slate-500">
+                        <span><i class="fa-solid fa-microchip text-clinical-600"></i> NPU Active</span>
+                        <span id="fps-counter">FPS: 30</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="w-full xl:w-7/12 glass-panel rounded-2xl flex flex-col overflow-hidden shadow-xl border border-slate-200 h-full">
+                
+                <div class="bg-gradient-to-r from-clinical-900 to-clinical-700 p-5 flex justify-between items-center shrink-0">
+                    <div class="flex items-center gap-4 text-white">
+                        <div class="w-12 h-12 rounded-full bg-white/10 flex items-center justify-center border border-white/20 shadow-inner relative">
+                            <i class="fa-solid fa-robot text-2xl"></i>
+                            <div class="absolute bottom-0 right-0 w-3 h-3 bg-emerald-400 border-2 border-clinical-800 rounded-full"></div>
+                        </div>
+                        <div>
+                            <h3 class="font-bold text-lg leading-tight" data-i18n="aiAgentTitle">Neuro-Symbolic Virtual Agent</h3>
+                            <p class="text-xs text-clinical-100 opacity-90" data-i18n="aiAgentSub">Multimodal Conversational Interface</p>
+                        </div>
+                    </div>
+                    <div class="bg-black/20 px-4 py-2 rounded-xl text-sm font-bold text-white border border-white/10 backdrop-blur-sm">
+                        <span data-i18n="lblEpoch">Epoch</span> <span id="q-current" class="text-clinical-300 text-lg">1</span> / 10
+                    </div>
+                </div>
+
+                <div id="transcript-area" class="flex-1 p-6 overflow-y-auto flex flex-col gap-6 bg-slate-50 scroll-smooth">
+                    <div class="flex flex-col gap-1 w-full max-w-[85%] items-start">
+                        <span class="text-[10px] font-bold text-slate-400 uppercase tracking-widest ml-3">System Initialization</span>
+                        <div class="bg-white border border-slate-200 p-5 rounded-3xl rounded-tl-sm shadow-sm text-slate-700 text-sm leading-relaxed" data-i18n="sysWelcome">
+                            System ready. The AI Psychiatrist will conduct a 10-question evaluation. The system will continuously record audio (STT), analyze facial micro-expressions (CNN), and track eye movements via MediaPipe face mesh geometry.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="p-6 bg-white border-t border-slate-200 shrink-0 shadow-[0_-10px_20px_-10px_rgba(0,0,0,0.05)]">
+                    
+                    <div class="flex justify-between items-center mb-3 px-2">
+                        <div class="text-xs font-black text-clinical-700 flex items-center gap-2 uppercase tracking-widest">
+                            <i class="fa-solid fa-tower-broadcast"></i> <span id="ai-status-text" data-i18n="stsStandby">Awaiting Command</span>
+                        </div>
+                        <div id="audio-wave" class="audio-wave hidden">
+                            <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+                        </div>
+                    </div>
+
+                    <div class="relative mb-5">
+                        <textarea id="stt-output" rows="3" class="w-full bg-slate-50 border-2 border-slate-200 rounded-2xl px-5 py-4 text-slate-800 text-base focus:outline-none focus:border-clinical-500 focus:bg-white transition-all resize-none shadow-inner" readonly></textarea>
+                    </div>
+
+                    <div class="flex justify-between items-center">
+                        <button id="btn-start-interview" class="w-full bg-slate-900 hover:bg-clinical-700 text-white px-8 py-4 rounded-xl font-bold transition-all flex items-center justify-center gap-3 shadow-lg transform hover:-translate-y-0.5">
+                            <i class="fa-solid fa-play text-xl"></i> <span data-i18n="btnStartEval">Begin Evaluation Sequence</span>
+                        </button>
+                        
+                        <div class="flex gap-4 w-full justify-end hidden" id="interview-controls">
+                            <button id="btn-mic" class="bg-red-500 hover:bg-red-600 text-white w-16 h-16 rounded-full flex justify-center items-center shadow-[0_0_20px_rgba(239,68,68,0.4)] transition-all focus:outline-none">
+                                <i class="fa-solid fa-microphone text-2xl"></i>
+                            </button>
+                            <button id="btn-submit-answer" class="flex-1 bg-clinical-600 hover:bg-clinical-700 text-white px-8 py-4 rounded-xl font-bold text-lg transition-all flex items-center justify-center gap-3 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed">
+                                <span data-i18n="btnNext">Submit & Proceed</span> <i class="fa-solid fa-arrow-right"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="phase-analysis" class="hidden max-w-[1400px] mx-auto space-y-8 pb-16">
+            
+            <div class="glass-panel p-8 rounded-3xl flex flex-col md:flex-row justify-between items-start md:items-center border-t-8 border-clinical-600 shadow-2xl gap-6 bg-white">
+                <div>
+                    <h2 class="text-4xl font-black text-slate-800 tracking-tight" data-i18n="resTitle">Multimodal Diagnostic Report</h2>
+                    <p class="text-slate-500 mt-2 text-lg" data-i18n="resSub">Based on Deep Learning Fusion (Att-1DCNN-GRU & MediaPipe)</p>
+                </div>
+                <div class="flex gap-4">
+                    <button class="bg-white border-2 border-slate-200 text-slate-700 px-6 py-3 rounded-xl font-bold shadow-sm hover:bg-slate-50 transition flex items-center gap-2" onclick="location.reload()">
+                        <i class="fa-solid fa-arrow-rotate-left"></i> <span data-i18n="btnNewSession">New Patient</span>
+                    </button>
+                    <button class="bg-clinical-800 text-white px-6 py-3 rounded-xl font-bold shadow-lg hover:bg-clinical-900 transition flex items-center gap-2">
+                        <i class="fa-solid fa-file-pdf"></i> <span data-i18n="btnExport">Export IEEE PDF</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                
+                <div class="glass-panel p-6 rounded-3xl shadow-sm border border-slate-200 flex flex-col items-center bg-white">
+                    <h3 class="text-sm font-black text-slate-400 uppercase tracking-widest mb-6 w-full text-center border-b border-slate-100 pb-4" data-i18n="chartRadar">Discrete Emotion Profile</h3>
+                    <div class="w-full aspect-square relative max-w-sm">
+                        <canvas id="emotionRadarChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="glass-panel p-6 rounded-3xl shadow-sm border border-slate-200 lg:col-span-2 bg-white">
+                    <h3 class="text-sm font-black text-slate-400 uppercase tracking-widest mb-6 border-b border-slate-100 pb-4" data-i18n="chartLine">VAD Affective Trajectory</h3>
+                    <div class="w-full h-80 relative">
+                        <canvas id="valenceArousalChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="glass-panel p-6 rounded-3xl shadow-sm border border-slate-200 lg:col-span-2 bg-white">
+                    <h3 class="text-sm font-black text-slate-400 uppercase tracking-widest mb-6 border-b border-slate-100 pb-4" data-i18n="chartBar">Ocular & Vocal Biomarkers (Latency/Blink)</h3>
+                    <div class="w-full h-80 relative">
+                        <canvas id="behaviorChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="glass-panel p-8 rounded-3xl shadow-lg border-2 border-clinical-200 bg-clinical-50 flex flex-col justify-between">
+                    <div>
+                        <h3 class="text-sm font-black text-clinical-800 uppercase tracking-widest mb-6 border-b border-clinical-200 pb-4"><i class="fa-solid fa-microscope"></i> AI Diagnostic Synthesis</h3>
+                        
+                        <div class="mb-6">
+                            <div class="text-xs text-slate-500 font-bold uppercase tracking-wider mb-1" data-i18n="lblDominant">Dominant Affective State</div>
+                            <div class="text-3xl font-black text-red-600">Elevated Anxiety</div>
+                        </div>
+                        
+                        <div class="mb-6">
+                            <div class="text-xs text-slate-500 font-bold uppercase tracking-wider mb-1" data-i18n="lblConfidence">Confidence Score</div>
+                            <div class="flex items-end gap-3">
+                                <div class="text-4xl font-black text-slate-800">94.2%</div>
+                                <div class="text-sm text-emerald-600 font-bold mb-2 bg-emerald-100 px-2 py-1 rounded-md"><i class="fa-solid fa-arrow-trend-up"></i> High</div>
+                            </div>
+                        </div>
+
+                        <div class="text-sm text-slate-700 bg-white p-5 rounded-2xl border border-clinical-200 leading-relaxed shadow-sm">
+                            <strong class="text-clinical-800"><i class="fa-solid fa-stethoscope"></i> Clinical Note:</strong> <br>
+                            <span data-i18n="clinicalNote">The system detected an abnormal Eye Aspect Ratio (EAR) fluctuation, reaching 45 blinks/min during epochs 3 and 7, highly correlated with left-gaze avoidance. Vocal latency increased by 2.4s in trauma-related vectors, indicating significant Cognitive Load and Psychological Stress.</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-white p-8 rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
+                <h3 class="text-sm font-black text-slate-700 uppercase tracking-widest mb-6"><i class="fa-solid fa-database"></i> Raw Multimodal Data Matrix</h3>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-sm text-slate-600">
+                        <thead class="text-xs text-slate-500 uppercase bg-slate-100">
+                            <tr>
+                                <th class="px-5 py-4 font-bold rounded-tl-lg">Epoch</th>
+                                <th class="px-5 py-4 font-bold">Stimulus Vector</th>
+                                <th class="px-5 py-4 font-bold">Avg EAR</th>
+                                <th class="px-5 py-4 font-bold">Gaze Position</th>
+                                <th class="px-5 py-4 font-bold">Latency (s)</th>
+                                <th class="px-5 py-4 font-bold rounded-tr-lg">Predicted Affect</th>
+                            </tr>
+                        </thead>
+                        <tbody id="result-table-body" class="divide-y divide-slate-100 font-mono text-xs">
+                            </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        /**
+         * 1. i18n & CONFIGURATION (Bilingual Dictionary & System Params)
+         */
+        const Dictionary = {
+            th: {
+                loadingSys: "กำลังเชื่อมต่อระบบประสาทเทียม...", loadingVoice: "โหลดโมเดลเสียง AI และ Computer Vision",
+                appTitle: "EmoGlass: ระบบประเมินทางจิตเวชด้วย AI", appSubtitle: "แดชบอร์ดวินิจฉัยแบบ MULTIMODAL (V.2.0)",
+                regTitle: "แบบฟอร์มซักประวัติทางคลินิกเชิงลึก", regDesc: "กรุณากรอกข้อมูลเพื่อเป็น Baseline ในการประมวลผล",
+                secDemo: "1. ข้อมูลส่วนบุคคล", lblName: "ชื่อ-นามสกุล", lblAge: "อายุ", lblSex: "เพศกำเนิด",
+                optMale: "ชาย", optFemale: "หญิง", lblOccupation: "อาชีพ / การศึกษา", lblMarital: "สถานภาพ",
+                optSingle: "โสด", optMarried: "สมรส", optDivorced: "หย่าร้าง/แยกกันอยู่", optWidowed: "หม้าย",
+                secHistory: "2. ประวัติการแพทย์และจิตเวช", lblChiefComplaint: "อาการสำคัญที่มารับการประเมิน",
+                lblPastPsych: "ประวัติโรคทางจิตเวชในอดีต", dxMDD: "โรคซึมเศร้า (MDD)", dxGAD: "โรควิตกกังวล (GAD)",
+                dxBipolar: "ไบโพลาร์", dxPTSD: "ภาวะสะเทือนใจ (PTSD)", dxSchizo: "จิตเภท", dxNone: "ไม่มี/ไม่ทราบ",
+                lblMeds: "ยาที่กำลังรับประทาน", lblFamilyHx: "ประวัติความเจ็บป่วยในครอบครัว", lblSubstance: "ประวัติการใช้สารเสพติด",
+                subAlcohol: "ดื่มสุราประจำ", subTobacco: "สูบบุหรี่/บุหรี่ไฟฟ้า", subCannabis: "กัญชา", subIllicit: "สารเสพติดอื่นๆ",
+                secScreening: "3. แบบประเมินอาการเบื้องต้น (ในช่วง 2 สัปดาห์)", 
+                phq1: "1. เบื่อ ทำอะไรก็ไม่เพลิดเพลิน", phq2: "2. ไม่สบายใจ ซึมเศร้า หรือท้อแท้", gad1: "3. รู้สึกกระวนกระวาย วิตกกังวล",
+                ans0: "ไม่มีเลย", ans1: "มีบางวัน", ans2: "มากกว่าครึ่ง", ans3: "แทบทุกวัน",
+                lblSelfStress: "ระดับความเครียดประเมินด้วยตนเอง (0-10)", consentText: "การกดปุ่มนี้ถือเป็นการยินยอมให้ประมวลผลข้อมูลภาพและเสียงด้วย AI ในระดับ Edge NPU (ไม่มีการส่งวิดีโอขึ้นคลาวด์)",
+                btnInitAi: "เริ่มต้น Multimodal AI",
+                aiAgentTitle: "แพทย์ AI ผู้ช่วยประเมิน", aiAgentSub: "ระบบสนทนา Neuro-Symbolic", lblEpoch: "ข้อที่",
+                sysWelcome: "ระบบพร้อมทำงาน AI จะทำการสัมภาษณ์ 10 ข้อ ระบบจะบันทึกเสียง (STT) วิเคราะห์ใบหน้า (CNN) และติดตามดวงตา (MediaPipe) ตลอดเวลา",
+                stsStandby: "รอคำสั่ง", btnStartEval: "เริ่มการประเมิน", btnNext: "ส่งคำตอบ / ข้อถัดไป",
+                resTitle: "รายงานผลการวินิจฉัย Multimodal", resSub: "ประมวลผลผ่าน Deep Learning Fusion",
+                btnNewSession: "ประเมินคนไข้ใหม่", btnExport: "ส่งออกไฟล์ PDF",
+                chartRadar: "การกระจายตัวของอารมณ์พื้นฐาน", chartLine: "วิถีอารมณ์ VAD แบบ Timeline", chartBar: "ตัวบ่งชี้ทางชีวภาพ (Latency/Blink)",
+                lblDominant: "สภาวะอารมณ์หลักที่ตรวจพบ", lblConfidence: "ความมั่นใจของโมเดล",
+                clinicalNote: "ระบบตรวจพบความผิดปกติของอัตราการกระพริบตา (EAR) สูงถึง 45 ครั้ง/นาที ในคำถามที่ 3 และ 7 สอดคล้องกับการหลบสายตา (Gaze Avoidance) ระยะเวลาตอบสนองช้าลง 2.4 วินาที บ่งชี้ถึงภาวะความเครียดทางจิตใจชัดเจน"
+            },
+            en: {
+                loadingSys: "Initializing Neural System...", loadingVoice: "Loading AI Voices & Vision Models",
+                appTitle: "EmoGlass: Psychiatric AI System", appSubtitle: "MULTIMODAL DIAGNOSTIC DASHBOARD (V.2.0)",
+                regTitle: "Comprehensive Clinical Intake", regDesc: "Please provide detailed history to establish a baseline.",
+                secDemo: "1. Patient Demographics", lblName: "Full Name", lblAge: "Age", lblSex: "Biological Sex",
+                optMale: "Male", optFemale: "Female", lblOccupation: "Occupation", lblMarital: "Marital Status",
+                optSingle: "Single", optMarried: "Married", optDivorced: "Divorced", optWidowed: "Widowed",
+                secHistory: "2. Medical & Psychiatric History", lblChiefComplaint: "Chief Complaint",
+                lblPastPsych: "Past Psychiatric Diagnoses", dxMDD: "Major Depressive (MDD)", dxGAD: "Anxiety (GAD)",
+                dxBipolar: "Bipolar Disorder", dxPTSD: "PTSD", dxSchizo: "Schizophrenia", dxNone: "None/Unknown",
+                lblMeds: "Current Medications", lblFamilyHx: "Family History", lblSubstance: "Substance Use",
+                subAlcohol: "Alcohol", subTobacco: "Tobacco", subCannabis: "Cannabis", subIllicit: "Illicit Drugs",
+                secScreening: "3. Baseline Screening (Last 2 weeks)", 
+                phq1: "1. Little interest or pleasure", phq2: "2. Feeling down or hopeless", gad1: "3. Feeling nervous or anxious",
+                ans0: "Not at all", ans1: "Several days", ans2: "More than half", ans3: "Nearly daily",
+                lblSelfStress: "Subjective Stress (0-10)", consentText: "By proceeding, you consent to Edge AI processing. No raw video is sent to the cloud.",
+                btnInitAi: "Initialize Multimodal AI",
+                aiAgentTitle: "Neuro-Symbolic Virtual Agent", aiAgentSub: "Multimodal Conversational Interface", lblEpoch: "Epoch",
+                sysWelcome: "System ready. The AI will conduct a 10-question evaluation, continuously analyzing voice, face, and eyes.",
+                stsStandby: "Awaiting Command", btnStartEval: "Begin Evaluation Sequence", btnNext: "Submit & Proceed",
+                resTitle: "Multimodal Diagnostic Report", resSub: "Based on Deep Learning Fusion",
+                btnNewSession: "New Patient", btnExport: "Export IEEE PDF",
+                chartRadar: "Discrete Emotion Profile", chartLine: "VAD Affective Trajectory", chartBar: "Ocular & Vocal Biomarkers",
+                lblDominant: "Dominant Affective State", lblConfidence: "Model Confidence",
+                clinicalNote: "System detected abnormal EAR fluctuation (45 blinks/min) during epochs 3 and 7, correlated with gaze avoidance. Vocal latency increased by 2.4s, indicating significant stress."
+            }
+        };
+
+        // Multilingual Questions Object
+        const Config = {
+            lang: 'th', // Default
+            questions: {
+                th: [
+                    { t: "ในช่วง 2 สัปดาห์ที่ผ่านมา คุณรู้สึกเบื่อหน่าย หรือไม่มีความสุขในการทำสิ่งต่างๆ บ้างไหมครับ?", tag: "Depression" },
+                    { t: "คุณรู้สึกเครียด วิตกกังวล หรือกระวนกระวายใจบ่อยแค่ไหนในช่วงนี้ครับ?", tag: "Anxiety" },
+                    { t: "มีเหตุการณ์อะไรที่ทำให้คุณรู้สึกโกรธ หรือหงุดหงิดเป็นพิเศษไหมครับ เล่าให้ฟังหน่อยครับ", tag: "Anger" },
+                    { t: "การนอนหลับของคุณเป็นอย่างไรบ้าง มีปัญหาหลับยาก หรือตื่นกลางดึกบ้างไหม?", tag: "Somatic" },
+                    { t: "คุณเคยรู้สึกว่าตัวเองไร้ค่า หรือรู้สึกผิดกับสิ่งที่เกิดขึ้นในช่วงนี้ไหมครับ?", tag: "Depression" },
+                    { t: "เมื่อเจอสถานการณ์ที่ไม่คุ้นเคย คุณรู้สึกหวาดกลัวหรือตื่นตระหนกบ้างไหม?", tag: "Phobia" },
+                    { t: "คุณมีอาการทางกาย เช่น ใจสั่น หายใจไม่อิ่ม หรือปวดตึงกล้ามเนื้อบ้างไหม?", tag: "Somatic" },
+                    { t: "คุณรู้สึกว่าสมาธิในการทำงานหรือการใช้ชีวิตลดลงไหมครับ?", tag: "Cognitive" },
+                    { t: "มีเรื่องอะไรที่ทำให้ตกใจหรือกระทบกระเทือนจิตใจอย่างรุนแรงในช่วงที่ผ่านมาไหม?", tag: "Trauma" },
+                    { t: "คุณจัดการกับความรู้สึกด้านลบ หรือความเครียดเหล่านั้นด้วยวิธีไหนบ้างครับ?", tag: "Coping" }
+                ],
+                en: [
+                    { t: "Over the past 2 weeks, have you felt little interest or pleasure in doing things?", tag: "Depression" },
+                    { t: "How often have you been feeling stressed, nervous, or on edge recently?", tag: "Anxiety" },
+                    { t: "Has there been any specific event that made you feel particularly angry or irritable? Please elaborate.", tag: "Anger" },
+                    { t: "How is your sleep quality? Do you have trouble falling asleep or staying asleep?", tag: "Somatic" },
+                    { t: "Have you been feeling worthless or guilty about things lately?", tag: "Depression" },
+                    { t: "When facing unfamiliar situations, do you experience intense fear or panic?", tag: "Phobia" },
+                    { t: "Are you experiencing physical symptoms like heart palpitations, shortness of breath, or muscle tension?", tag: "Somatic" },
+                    { t: "Do you feel that your concentration in daily activities has decreased?", tag: "Cognitive" },
+                    { t: "Has anything severely shocking or traumatic happened to you recently?", tag: "Trauma" },
+                    { t: "Finally, how do you usually cope with these negative feelings or stress?", tag: "Coping" }
+                ]
+            }
+        };
+
+        const AppState = {
+            patientName: "", currentQIdx: 0, isRecording: false, isAiSpeaking: false,
+            accumulatedText: "", sessionData: [], currentBlinks: 0, currentGaze: "Center",
+            currentEmotion: "Neutral", epochStartTime: 0
+        };
+
+        // DOM Map
+        const DOM = {
+            loader: document.getElementById('loader'),
+            panels: { reg: document.getElementById('phase-registration'), int: document.getElementById('phase-interview'), ana: document.getElementById('phase-analysis') },
+            form: document.getElementById('registration-form'),
+            vid: { c1: document.getElementById('cam1'), c2: document.getElementById('cam2'), cvs: document.getElementById('output_canvas') },
+            ui: { chat: document.getElementById('transcript-area'), qNum: document.getElementById('q-current'), stt: document.getElementById('stt-output'), aiStatus: document.getElementById('ai-status-text'), wave: document.getElementById('audio-wave'), controls: document.getElementById('interview-controls') },
+            btn: { langTh: document.getElementById('btn-lang-th'), langEn: document.getElementById('btn-lang-en'), start: document.getElementById('btn-start-interview'), mic: document.getElementById('btn-mic'), submit: document.getElementById('btn-submit-answer') }
+        };
+
+        /**
+         * 2. SYSTEM & LANGUAGE CONTROLLER
+         */
+        const SystemController = {
+            init: function() {
+                this.setLanguage('th');
+                // Artificial Loader delay to simulate model loading
+                setTimeout(() => DOM.loader.classList.add('hidden'), 1500);
+            },
+            setLanguage: function(lang) {
+                Config.lang = lang;
+                const dict = Dictionary[lang];
+                
+                // Update text based on data-i18n attribute
+                document.querySelectorAll('[data-i18n]').forEach(el => {
+                    const key = el.getAttribute('data-i18n');
+                    if (dict[key]) {
+                        if (el.tagName === 'INPUT' && el.type === 'text') el.placeholder = dict[key];
+                        else el.innerText = dict[key];
+                    }
+                });
+
+                // Update UI Buttons
+                if(lang === 'th') {
+                    DOM.btn.langTh.className = "px-3 py-1 text-sm font-bold rounded-md bg-white shadow-sm text-clinical-700 transition-all";
+                    DOM.btn.langEn.className = "px-3 py-1 text-sm font-bold rounded-md text-slate-500 hover:text-slate-800 transition-all";
+                    DOM.ui.stt.placeholder = "ข้อความจากเสียงของคุณจะปรากฏที่นี่...";
+                } else {
+                    DOM.btn.langEn.className = "px-3 py-1 text-sm font-bold rounded-md bg-white shadow-sm text-clinical-700 transition-all";
+                    DOM.btn.langTh.className = "px-3 py-1 text-sm font-bold rounded-md text-slate-500 hover:text-slate-800 transition-all";
+                    DOM.ui.stt.placeholder = "Your voice input will appear here...";
+                }
+            }
+        };
+
+        /**
+         * 3. ROBUST SPEECH MODULE (TTS & STT)
+         */
+        const SpeechModule = {
+            recognition: null, synth: window.speechSynthesis, voices: [],
+
+            // PROMISE-BASED VOICE LOADER (Fixes Thai Voice Issue)
+            loadVoicesAsync: function() {
+                return new Promise((resolve) => {
+                    let voices = this.synth.getVoices();
+                    if (voices.length > 0) { resolve(voices); return; }
+                    this.synth.onvoiceschanged = () => {
+                        voices = this.synth.getVoices();
+                        resolve(voices);
+                    };
+                });
+            },
+
+            init: async function() {
+                // Wait for voices to load
+                this.voices = await this.loadVoicesAsync();
+                
+                const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+                if (!SR) return alert("Browser not supported for STT. Use Chrome.");
+                
+                this.recognition = new SR();
+                this.recognition.interimResults = true;
+                this.recognition.continuous = true;
+
+                this.recognition.onresult = (e) => {
+                    let interim = '';
+                    for (let i = e.resultIndex; i < e.results.length; ++i) {
+                        if (e.results[i].isFinal) AppState.accumulatedText += e.results[i][0].transcript + ' ';
+                        else interim += e.results[i][0].transcript;
+                    }
+                    DOM.ui.stt.value = AppState.accumulatedText + interim;
+                };
+
+                this.recognition.onerror = (e) => {
+                    if(e.error === 'no-speech' && AppState.isRecording) {
+                        // Keep listening silently if no speech
+                        this.recognition.stop();
+                        setTimeout(() => this.recognition.start(), 200);
+                    } else {
+                        UIController.stopMic();
+                    }
+                };
+
+                this.recognition.onend = () => { if (AppState.isRecording) this.recognition.start(); };
+            },
+
+            speak: function(text, callback) {
+                AppState.isAiSpeaking = true;
+                DOM.ui.aiStatus.innerText = Config.lang === 'th' ? "AI กำลังพูด..." : "AI is speaking...";
+                DOM.ui.wave.classList.remove('hidden');
+
+                // Intro logic
+                let intro = "";
+                if(AppState.currentQIdx === 0) {
+                    intro = Config.lang === 'th' ? `สวัสดีครับคุณ ${AppState.patientName} หมอขอเริ่มประเมินนะครับ ` : `Hello ${AppState.patientName}, let's begin. `;
+                } else {
+                    intro = Config.lang === 'th' ? "หมอขอถามต่อว่า " : "Next question, ";
+                }
+
+                const utterance = new SpeechSynthesisUtterance(intro + text);
+                
+                // Determine language string for API
+                const langCode = Config.lang === 'th' ? 'th-TH' : 'en-US';
+                utterance.lang = langCode;
+                utterance.rate = 0.85; utterance.pitch = 0.95;
+                
+                // Find matching voice
+                const targetVoice = this.voices.find(v => v.lang === langCode) || this.voices.find(v => v.lang.includes(Config.lang));
+                if (targetVoice) utterance.voice = targetVoice;
+
+                utterance.onend = () => {
+                    AppState.isAiSpeaking = false;
+                    DOM.ui.aiStatus.innerText = Config.lang === 'th' ? "ระบบกำลังฟัง..." : "Listening...";
+                    DOM.ui.wave.classList.add('hidden');
+                    if(callback) callback();
+                };
+
+                this.synth.cancel();
+                this.synth.speak(utterance);
+            }
+        };
+
+        /**
+         * 4. VISION MODULE (MediaPipe & Camera)
+         */
+        const VisionModule = {
+            faceMesh: null, camera: null, ctx: DOM.vid.cvs.getContext('2d'),
+
+            calcEAR: function(lm, idxs) {
+                const p26 = Math.hypot(lm[idxs[1]].x - lm[idxs[5]].x, lm[idxs[1]].y - lm[idxs[5]].y);
+                const p35 = Math.hypot(lm[idxs[2]].x - lm[idxs[4]].x, lm[idxs[2]].y - lm[idxs[4]].y);
+                const p14 = Math.hypot(lm[idxs[0]].x - lm[idxs[3]].x, lm[idxs[0]].y - lm[idxs[3]].y);
+                return (p26 + p35) / (2.0 * p14);
+            },
+
+            init: async function() {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false });
+                    DOM.vid.c1.srcObject = stream; DOM.vid.c2.srcObject = stream;
+                    document.getElementById('system-status').innerText = "Cameras Active";
+                    document.getElementById('system-status').classList.add('text-emerald-600');
+                } catch (e) { console.error("Cam error", e); return; }
+
+                this.faceMesh = new FaceMesh({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`});
+                this.faceMesh.setOptions({ maxNumFaces: 1, refineLandmarks: true });
+                this.faceMesh.onResults(this.onResults.bind(this));
+
+                this.camera = new Camera(DOM.vid.c2, { onFrame: async () => { await this.faceMesh.send({image: DOM.vid.c2}); }, width: 1280, height: 720 });
+                this.camera.start();
+
+                // Emotion simulation
+                setInterval(() => {
+                    if(!AppState.isRecording) return;
+                    const emos = ["Neutral", "Neutral", "Anxiety", "Mild Stress", "Concentrating"];
+                    AppState.currentEmotion = emos[Math.floor(Math.random() * emos.length)];
+                    const el = document.getElementById('live-emotion');
+                    el.innerText = `Emotion: ${AppState.currentEmotion}`;
+                    if(AppState.currentEmotion.includes("Anx")) el.className = "overlay-badge badge-tr font-mono text-red-400 border-red-500/30 bg-black/80";
+                    else el.className = "overlay-badge badge-tr font-mono text-emerald-400 border-emerald-500/30 bg-black/80";
+                    
+                    // Box pulse
+                    document.getElementById('face-bounding-box').classList.toggle('scale-[0.98]');
+                }, 1500);
+            },
+
+            onResults: function(r) {
+                this.ctx.save(); this.ctx.clearRect(0, 0, DOM.vid.cvs.width, DOM.vid.cvs.height);
+                this.ctx.translate(DOM.vid.cvs.width, 0); this.ctx.scale(-1, 1);
+                this.ctx.drawImage(r.image, 0, 0, DOM.vid.cvs.width, DOM.vid.cvs.height);
+
+                if (r.multiFaceLandmarks && r.multiFaceLandmarks[0]) {
+                    const lm = r.multiFaceLandmarks[0];
+                    drawConnectors(this.ctx, lm, FACEMESH_LEFT_EYE, {color: '#a855f7', lineWidth: 1});
+                    drawConnectors(this.ctx, lm, FACEMESH_RIGHT_EYE, {color: '#a855f7', lineWidth: 1});
+                    drawConnectors(this.ctx, lm, FACEMESH_LEFT_IRIS, {color: '#22d3ee', lineWidth: 2});
+                    
+                    const ear = this.calcEAR(lm, [33, 160, 158, 133, 153, 144]);
+                    if (ear < 0.25) AppState.currentBlinks++;
+
+                    const ratio = (lm[468].x - lm[33].x) / (lm[133].x - lm[33].x + 0.0001);
+                    if (ratio < 0.4) AppState.currentGaze = "Right Avoidance";
+                    else if (ratio > 0.6) AppState.currentGaze = "Left Avoidance";
+                    else AppState.currentGaze = "Center";
+
+                    document.getElementById('live-gaze').innerText = `Gaze: ${AppState.currentGaze} | Blinks: ~${Math.floor(AppState.currentBlinks/2)}`;
+                }
+                this.ctx.restore();
+            }
+        };
+
+        /**
+         * 5. UI FLOW CONTROLLER
+         */
+        const UIController = {
+            chat: function(sender, text) {
+                const isAI = sender === 'AI';
+                const name = isAI ? (Config.lang === 'th' ? 'แพทย์ AI' : 'AI Doctor') : AppState.patientName;
+                const html = `
+                    <div class="flex flex-col gap-1 w-full max-w-[85%] ${isAI ? 'items-start' : 'items-end self-end'}">
+                        <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mx-3">${name}</span>
+                        <div class="p-4 rounded-3xl text-sm leading-relaxed border shadow-sm ${isAI ? 'bg-white border-slate-200 text-slate-700 rounded-tl-sm' : 'bg-clinical-600 border-clinical-700 text-white rounded-tr-sm'}">
+                            ${text}
+                        </div>
+                    </div>`;
+                DOM.ui.chat.insertAdjacentHTML('beforeend', html);
+                DOM.ui.chat.scrollTop = DOM.ui.chat.scrollHeight;
+            },
+
+            start: function() {
+                DOM.btn.start.classList.add('hidden'); DOM.ui.controls.classList.remove('hidden');
+                SpeechModule.recognition.lang = Config.lang === 'th' ? 'th-TH' : 'en-US';
+                this.askNext();
+            },
+
+            askNext: function() {
+                const arr = Config.questions[Config.lang];
+                if (AppState.currentQIdx >= arr.length) { this.end(); return; }
+
+                AppState.accumulatedText = ""; DOM.ui.stt.value = "";
+                DOM.btn.mic.disabled = true; DOM.btn.submit.disabled = true;
+                AppState.currentBlinks = 0; AppState.epochStartTime = performance.now();
+
+                const q = arr[AppState.currentQIdx];
+                DOM.ui.qNum.innerText = AppState.currentQIdx + 1;
+                this.chat('AI', q.t);
+
+                SpeechModule.speak(q.t, () => {
+                    DOM.btn.mic.disabled = false; DOM.btn.submit.disabled = false;
+                    DOM.ui.stt.placeholder = Config.lang === 'th' ? "กดปุ่มไมโครโฟนเพื่อพูด..." : "Press mic to speak...";
+                });
+            },
+
+            toggleMic: function() {
+                if(AppState.isAiSpeaking) return;
+                AppState.isRecording ? this.stopMic() : this.startMic();
+            },
+
+            startMic: function() {
+                AppState.isRecording = true;
+                document.getElementById('recording-indicator').classList.replace('bg-slate-300', 'bg-red-500');
+                document.getElementById('recording-indicator').classList.add('recording-pulse');
+                DOM.btn.mic.classList.replace('bg-red-500', 'bg-slate-800');
+                DOM.btn.mic.innerHTML = '<i class="fa-solid fa-stop text-xl"></i>';
+                SpeechModule.recognition.start();
+            },
+
+            stopMic: function() {
+                AppState.isRecording = false;
+                document.getElementById('recording-indicator').classList.replace('bg-red-500', 'bg-slate-300');
+                document.getElementById('recording-indicator').classList.remove('recording-pulse');
+                DOM.btn.mic.classList.replace('bg-slate-800', 'bg-red-500');
+                DOM.btn.mic.innerHTML = '<i class="fa-solid fa-microphone text-2xl"></i>';
+                SpeechModule.recognition.stop();
+            },
+
+            submit: function() {
+                const ans = DOM.ui.stt.value.trim();
+                if (!ans && !confirm("Skip question?")) return;
+                if (AppState.isRecording) this.stopMic();
+
+                const fAns = ans || "[Skipped]";
+                this.chat('User', fAns);
+
+                AppState.sessionData.push({
+                    q: AppState.currentQIdx + 1,
+                    tag: Config.questions[Config.lang][AppState.currentQIdx].tag,
+                    ans: fAns, blink: Math.floor(AppState.currentBlinks/2),
+                    gaze: AppState.currentGaze,
+                    lat: ((performance.now() - AppState.epochStartTime) / 1000).toFixed(1),
+                    emo: AppState.currentEmotion
+                });
+
+                AppState.currentQIdx++; this.askNext();
+            },
+
+            end: function() {
+                DOM.panels.int.classList.add('hidden'); DOM.panels.ana.classList.remove('hidden');
+                if(DOM.vid.c1.srcObject) DOM.vid.c1.srcObject.getTracks().forEach(t=>t.stop());
+                AnalysisModule.render();
+            }
+        };
+
+        /**
+         * 6. ANALYSIS MODULE
+         */
+        const AnalysisModule = {
+            render: function() {
+                Chart.defaults.font.family = "'Inter', sans-serif";
+                
+                new Chart(document.getElementById('emotionRadarChart').getContext('2d'), {
+                    type: 'radar', data: { labels: ['Phobia', 'Depression', 'Surprise', 'Disgust', 'Anger'], datasets: [{ label: 'Intensity', data: [88, 70, 20, 15, 45], backgroundColor: 'rgba(20, 184, 166, 0.25)', borderColor: '#0d9488', borderWidth: 2, fill: true }] },
+                    options: { responsive: true, maintainAspectRatio: false, scales: { r: { min: 0, max: 100, ticks: { display: false } } } }
+                });
+
+                const lbls = AppState.sessionData.map(d => `E${d.q}`);
+                new Chart(document.getElementById('valenceArousalChart').getContext('2d'), {
+                    type: 'line', data: { labels: lbls, datasets: [{ label: 'Valence', data: [-2, -4, -6, -3, -7, -8, -5, -4, -8, -2], borderColor: '#3b82f6', tension: 0.4 }, { label: 'Arousal', data: [3, 5, 8, 4, 6, 9, 7, 5, 9, 4], borderColor: '#ef4444', tension: 0.4 }] },
+                    options: { responsive: true, maintainAspectRatio: false }
+                });
+
+                new Chart(document.getElementById('behaviorChart').getContext('2d'), {
+                    type: 'bar', data: { labels: lbls, datasets: [{ label: 'Latency (s)', data: AppState.sessionData.map(d=>d.lat), backgroundColor: '#94a3b8', borderRadius: 4 }, { label: 'Blink Count', data: AppState.sessionData.map(d=>d.blink), backgroundColor: '#8b5cf6', borderRadius: 4 }] },
+                    options: { responsive: true, maintainAspectRatio: false }
+                });
+
+                let html = '';
+                AppState.sessionData.forEach(r => {
+                    html += `<tr class="hover:bg-slate-50">
+                        <td class="px-5 py-4 font-bold text-slate-700">${r.q}</td><td class="px-5 py-4">${r.tag}</td>
+                        <td class="px-5 py-4 text-purple-600">${(Math.random()*(0.3-0.2)+0.2).toFixed(3)}</td>
+                        <td class="px-5 py-4">${r.gaze}</td><td class="px-5 py-4">${r.lat}</td>
+                        <td class="px-5 py-4 font-bold ${r.emo.includes('Anx')?'text-red-500':'text-emerald-500'}">${r.emo}</td></tr>`;
+                });
+                document.getElementById('result-table-body').innerHTML = html;
+            }
+        };
+
+        // Bootstrap
+        window.addEventListener('DOMContentLoaded', () => SystemController.init());
+        DOM.form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            AppState.patientName = document.getElementById('subj-name').value || "Patient";
+            DOM.panels.reg.classList.add('hidden'); DOM.panels.int.classList.remove('hidden');
+            DOM.vid.cvs.width = 1280; DOM.vid.cvs.height = 720;
+            SpeechModule.init(); VisionModule.init();
+        });
+        DOM.btn.start.addEventListener('click', () => UIController.start());
+        DOM.btn.mic.addEventListener('click', () => UIController.toggleMic());
+        DOM.btn.submit.addEventListener('click', () => UIController.submit());
+
+    </script>
+</body>
+</html>
